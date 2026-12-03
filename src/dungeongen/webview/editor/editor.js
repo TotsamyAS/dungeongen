@@ -1,5 +1,5 @@
 const fallbackLocale = 'ru';
-const editorAssetVersion = '20260910-1';
+const editorAssetQuery = new URL(document.currentScript.src).search;
 const defaultColorApplyDelayMs = 350;
 const defaultCanonicalRenderDelayMs = 10000;
 const defaultPreviewSizePixels = 48;
@@ -636,7 +636,7 @@ function toggleTheme() {
 
 async function loadEditorConfig() {
 	try {
-		const response = await fetch(`/dungeon-editor/config.json?v=${editorAssetVersion}`, {
+		const response = await fetch('/dungeon-editor/config.json', {
 			cache: 'no-store'
 		});
 		if (!response.ok) return;
@@ -701,9 +701,7 @@ async function loadEditorConfig() {
 
 async function loadColorPresets() {
 	try {
-		const response = await fetch(`/dungeon-editor/palettes.json?v=${editorAssetVersion}`, {
-			cache: 'no-store'
-		});
+		const response = await fetch(`/dungeon-editor/palettes.json${editorAssetQuery}`);
 		if (!response.ok) return;
 		const value = await response.json();
 		colorPresets = Array.isArray(value)
@@ -720,8 +718,7 @@ async function loadLocale(locale) {
 	const requested = /^[a-z]{2}(?:-[A-Z]{2})?$/.test(locale) ? locale : fallbackLocale;
 	if (!dictionaries.has(requested)) {
 		const response = await fetch(
-			`/dungeon-editor/i18n/${encodeURIComponent(requested)}.json?v=${editorAssetVersion}`,
-			{ cache: 'no-store' }
+			`/dungeon-editor/i18n/${encodeURIComponent(requested)}.json${editorAssetQuery}`
 		);
 		dictionaries.set(requested, await response.json());
 	}
@@ -936,7 +933,7 @@ function ensurePythonWorker() {
 		return Promise.reject(new Error('pyodideDisabled'));
 	if (pythonWorkerInitPromise) return pythonWorkerInitPromise;
 	try {
-		pythonWorker = new Worker(`/dungeon-editor/pyodide-worker.mjs?v=${editorAssetVersion}`, {
+		pythonWorker = new Worker(`/dungeon-editor/pyodide-worker.mjs${editorAssetQuery}`, {
 			type: 'module'
 		});
 	} catch (error) {
@@ -1107,7 +1104,7 @@ function base64ToUtf8(value) {
 function getEncoderWorker() {
 	if (encoderWorker || typeof Worker === 'undefined') return encoderWorker;
 	try {
-		encoderWorker = new Worker(`/dungeon-editor/encoder-worker.js?v=${editorAssetVersion}`);
+		encoderWorker = new Worker(`/dungeon-editor/encoder-worker.js${editorAssetQuery}`);
 		encoderWorker.addEventListener('message', (event) => {
 			const pending = encoderRequests.get(event.data?.id);
 			if (!pending) return;
@@ -4879,7 +4876,7 @@ void Promise.all([loadEditorConfig(), loadColorPresets(), loadLocale(fallbackLoc
 let atmospherePresets = null;
 let atmosphereControls = null;
 async function syncAtmosphere() {
- if (!atmospherePresets) atmospherePresets = await fetch('/dungeon-editor/atmosphere-presets.json').then(r=>r.json());
+ if (!atmospherePresets) atmospherePresets = await fetch(`/dungeon-editor/atmosphere-presets.json${editorAssetQuery}`).then(r=>r.json());
  if (!atmosphereControls) {
   atmosphereControls = document.createElement('fieldset'); atmosphereControls.className='dungeon-atmosphere-controls';
   const legend = document.createElement('legend'); legend.textContent=t('atmosphereTitle'); atmosphereControls.append(legend);

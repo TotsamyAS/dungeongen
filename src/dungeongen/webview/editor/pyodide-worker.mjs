@@ -5,20 +5,21 @@ let bridge = null;
 let activeConfig = null;
 let displayCanvas = null;
 
-const localAsset = (name) => `/dungeon-editor/${name}`;
+const editorAssetQuery = new URL(self.location.href).search;
+const localAsset = (name) => `/dungeon-editor/${name}${editorAssetQuery}`;
 
 function elapsed(startedAt) {
 	return Math.round((performance.now() - startedAt) * 1000) / 1000;
 }
 
 async function fetchBytes(url) {
-	const response = await fetch(url, { cache: 'no-store' });
+	const response = await fetch(url);
 	if (!response.ok) throw new Error(`assetFetch:${response.status}:${url}`);
 	return new Uint8Array(await response.arrayBuffer());
 }
 
 async function fetchText(url) {
-	const response = await fetch(url, { cache: 'no-store' });
+	const response = await fetch(url);
 	if (!response.ok) throw new Error(`assetFetch:${response.status}:${url}`);
 	return response.text();
 }

@@ -79,7 +79,7 @@ The underlying Python package still contains the original map and drawing primit
 - Health endpoint for container orchestration.
 - Short-lived capability tokens for editor mutation endpoints.
 - Request-size and project-format validation.
-- Security and no-cache headers for the embedded editor.
+- The editor HTML and runtime configuration use `no-store`. Public scripts, worker assets, styles, dictionaries and the Python core archive use immutable URLs pinned to the editor build. The vendor runtimes use their own versioned paths.
 - Docker-friendly, stateless deployment.
 - Optional edit and timing logs controlled by `config.json`.
 

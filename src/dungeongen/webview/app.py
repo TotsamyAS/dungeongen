@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from flask import Flask, Response, jsonify, redirect, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory
 
 from .project import (
     CANVAS_PADDING_CELLS,
@@ -182,9 +182,13 @@ def _public_editor_config() -> dict[str, Any]:
 
 
 def _editor_response(filename: str, mimetype: str) -> Response:
-    response = send_from_directory(EDITOR_ROOT, filename, mimetype=mimetype, max_age=0)
-    response.headers["Cache-Control"] = "no-store"
     if filename == "index.html":
+        html = (EDITOR_ROOT / filename).read_text(encoding="utf-8")
+        response = Response(
+            html.replace("__EDITOR_ASSET_QUERY__", f"?v={_editor_asset_version()}"),
+            mimetype=mimetype,
+            headers={"Cache-Control": "no-store"},
+        )
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self' 'wasm-unsafe-eval'; "
@@ -194,6 +198,10 @@ def _editor_response(filename: str, mimetype: str) -> Response:
             "connect-src 'self'; "
             "frame-ancestors 'self' http://localhost:* http://127.0.0.1:*"
         )
+        return response
+    cache_control = _editor_asset_cache_control()
+    response = send_from_directory(EDITOR_ROOT, filename, mimetype=mimetype, max_age=0)
+    response.headers["Cache-Control"] = cache_control
     return response
 
 
@@ -292,7 +300,12 @@ def pyodide_skia() -> Response:
 def _python_core_zip() -> bytes:
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        archive.writestr("config.json", json.dumps({"generationLimits": _service_config().get("generationLimits", {})}))
+        archive.writestr(
+            zipfile.ZipInfo("config.json"),
+            json.dumps({"generationLimits": _service_config().get("generationLimits", {})}),
+            compress_type=zipfile.ZIP_DEFLATED,
+            compresslevel=6,
+        )
         for path in sorted(PYTHON_CORE_ROOT.rglob("*")):
             if not path.is_file():
                 continue
@@ -305,12 +318,33 @@ def _python_core_zip() -> bytes:
     return output.getvalue()
 
 
+@lru_cache(maxsize=1)
+def _editor_asset_version() -> str:
+    digest = hashlib.sha256(_python_core_zip())
+    files = [path for path in EDITOR_ROOT.iterdir() if path.is_file()]
+    files.extend((EDITOR_ROOT / "i18n").glob("*.json"))
+    for path in sorted(files):
+        digest.update(path.relative_to(EDITOR_ROOT).as_posix().encode("utf-8"))
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _editor_asset_cache_control() -> str:
+    version = request.args.get("v", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", version):
+        return "no-store"
+    if version != _editor_asset_version():
+        abort(Response(status=404, headers={"Cache-Control": "no-store"}))
+    return "public, max-age=31536000, immutable"
+
+
 @app.get("/dungeon-editor/python-core.zip")
 def python_core_zip() -> Response:
+    cache_control = _editor_asset_cache_control()
     return Response(
         _python_core_zip(),
         mimetype="application/zip",
-        headers={"Cache-Control": "no-store"},
+        headers={"Cache-Control": cache_control},
     )
 
 
@@ -342,14 +376,7 @@ def editor_locale(locale: str) -> Response:
     locale_path = EDITOR_ROOT / "i18n" / f"{normalized}.json"
     if not locale_path.is_file():
         locale_path = EDITOR_ROOT / "i18n" / "ru.json"
-    response = send_from_directory(
-        locale_path.parent,
-        locale_path.name,
-        mimetype="application/json; charset=utf-8",
-        max_age=0,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    return _editor_response(f"i18n/{locale_path.name}", "application/json; charset=utf-8")
 
 
 @app.post("/api/dungeongen/editor/generate")

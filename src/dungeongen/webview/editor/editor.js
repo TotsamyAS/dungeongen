@@ -532,6 +532,10 @@ function handleAppSelectKeydown(instance, event) {
 
 function initializeAppSelect(select) {
 	if (!(select instanceof HTMLSelectElement) || appSelectInstances.has(select)) return;
+	// Native selects only store values; the themed trigger is the sole interactive control.
+	select.hidden = true;
+	select.tabIndex = -1;
+	select.setAttribute('aria-hidden', 'true');
 	const id = `app-select-${select.id || ++appSelectSequence}`;
 	const root = document.createElement('div');
 	root.className = 'app-select';

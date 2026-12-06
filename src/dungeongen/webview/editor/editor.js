@@ -233,7 +233,6 @@ const elements = {
 	spawnNpcSize: document.getElementById('spawnNpcSize'),
 	spawnSummary: document.getElementById('spawnSummary'),
 	spawnOverlayToggle: document.getElementById('spawnOverlayToggle'),
-	spawnDownload: document.getElementById('spawnDownload'),
 	sourceLink: document.getElementById('sourceLink'),
 	supportEmailLink: document.getElementById('supportEmailLink'),
 	supportEmailText: document.getElementById('supportEmailText'),
@@ -2701,7 +2700,6 @@ function renderSpawnDiagnostics() {
 		if (appSelect) syncAppSelect(appSelect);
 	}
 	if (elements.spawnOverlayToggle) elements.spawnOverlayToggle.disabled = !enabled;
-	if (elements.spawnDownload) elements.spawnDownload.disabled = !enabled;
 	if (!enabled) {
 		if (elements.spawnSummary) elements.spawnSummary.textContent = t('spawnNoData');
 		if (elements.spawnOverlayToggle) {
@@ -2723,23 +2721,6 @@ function renderSpawnDiagnostics() {
 	renderSpawnOverlay();
 }
 
-function downloadSpawnData() {
-	const data = refreshProjectSpawnData(currentProject);
-	if (!data) return;
-	const json = JSON.stringify(data, null, 2);
-	const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-	const url = URL.createObjectURL(blob);
-	const safeSeed = String(data.seed || 'map')
-		.replace(/[^a-z0-9_-]+/gi, '-')
-		.slice(0, 60);
-	const anchor = document.createElement('a');
-	anchor.href = url;
-	anchor.download = `${data.biome}-${safeSeed}-spawn.json`;
-	document.body.append(anchor);
-	anchor.click();
-	anchor.remove();
-	setTimeout(() => URL.revokeObjectURL(url), 0);
-}
 
 function lineCells(start, end) {
 	let [x0, y0] = start;
@@ -4278,7 +4259,6 @@ if (elements.spawnOverlayToggle) {
 		renderSpawnDiagnostics();
 	});
 }
-if (elements.spawnDownload) elements.spawnDownload.addEventListener('click', downloadSpawnData);
 document.querySelectorAll('[data-edit-tool]').forEach((button) => {
 	button.addEventListener('pointerenter', () => showEditToolTooltip(button));
 	button.addEventListener('pointerleave', () => hideEditToolTooltip(button));

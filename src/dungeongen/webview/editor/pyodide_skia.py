@@ -14,7 +14,7 @@ from pathlib import Path as FilePath
 from types import SimpleNamespace
 from typing import Any, Iterable
 
-from js import Uint8Array, globalThis, dungeongenCanvasKit as _CK
+from js import Object, Uint8Array, globalThis, dungeongenCanvasKit as _CK
 from pyodide.ffi import to_js
 
 
@@ -341,6 +341,26 @@ class Paint:
             self._paint.setStrokeJoin(StrokeJoin)
         if StrokeCap is not None:
             self._paint.setStrokeCap(StrokeCap)
+
+    def getFillPath(self, src: Path, dst: Path) -> bool:
+        """Convert a positive-width stroke into a fill path (Skia-compatible subset)."""
+        width = self._paint.getStrokeWidth()
+        if width <= 0:
+            return False
+        result = src._path().makeStroked(to_js({
+            "width": width,
+            "join": self._paint.getStrokeJoin(),
+            "cap": self._paint.getStrokeCap(),
+            "miter_limit": self._paint.getStrokeMiter(),
+        }, dict_converter=Object.fromEntries))
+        if result is None:
+            return False
+        builder = _CK.PathBuilder.new(result)
+        dst._invalidate()
+        dst._value.delete()
+        dst._value = builder
+        dst._cached_path = result
+        return True
 
     def setPathEffect(self, effect: Any) -> None:
         self._paint.setPathEffect(getattr(effect, "_effect", effect))

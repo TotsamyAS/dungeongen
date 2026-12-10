@@ -57,6 +57,44 @@ _invalid_map: Optional['Map'] = None
 _hatch_tile_cache: dict[tuple[float, int, float, float], HatchTileData] = {}
 _hatch_tile_cache_lock = threading.Lock()
 
+class _EditedCrosshatchShape(Shape):
+    """Hatch mask expanded from the final floor path, including structural cuts."""
+
+    def __init__(self, path: skia.Path, border: float) -> None:
+        self._path = path
+        bounds = path.getBounds()
+        if border > 0 and bounds.width() > 0 and bounds.height() > 0:
+            stroke = skia.Path()
+            paint = skia.Paint(
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=2 * border,
+                StrokeJoin=skia.Paint.kRound_Join,
+                StrokeCap=skia.Paint.kRound_Cap,
+            )
+            # Union the filled floor and its round outline. Unlike inflating the
+            # original include shapes, this also follows cut edges and holes.
+            if paint.getFillPath(path, stroke):
+                expanded = skia.Op(path, stroke, skia.PathOp.kUnion_PathOp)
+                if expanded is not None:
+                    self._path = expanded
+        bounds = self._path.getBounds()
+        self._bounds = Rectangle(bounds.left(), bounds.top(), bounds.width(), bounds.height())
+
+    @property
+    def path(self) -> skia.Path:
+        return self._path
+
+    @property
+    def bounds(self) -> Rectangle:
+        return self._bounds
+
+    def contains(self, px: float, py: float) -> bool:
+        return self._path.contains(px, py)
+
+    def draw(self, canvas: skia.Canvas, paint: skia.Paint) -> None:
+        canvas.drawPath(self._path, paint)
+
+
 class Map:
     """Container for all map elements with type-specific access."""
     
@@ -517,13 +555,20 @@ class Map:
         
         # Get all regions and create crosshatch shape
         regions = self._make_regions()
-        crosshatch_shapes = []
-        for region in regions:
-            # Create inflated version of the region's shape
-            crosshatch_shapes.append(region.shape.inflated(self.options.crosshatch_border_size))
-        
-        # Combine all regions into single crosshatch shape
-        crosshatch_shape = ShapeGroup.combine(crosshatch_shapes)
+        # Structural exclusions can shift or split the floor contour. _make_regions
+        # combines edited regions into one final path, so expand that path rather
+        # than the original rooms (whose exclusions would stay unexpanded).
+        crosshatch_shape: Shape
+        edited_outline = bool(self._region_exclude_shapes and regions)
+        if edited_outline:
+            crosshatch_shape = _EditedCrosshatchShape(
+                regions[0].shape.path, self.options.crosshatch_border_size
+            )
+        else:
+            crosshatch_shape = ShapeGroup.combine([
+                region.shape.inflated(self.options.crosshatch_border_size)
+                for region in regions
+            ])
         stage_started_at = stage("render_regions", stage_started_at)
         
         # Save canvas state and apply transform
@@ -531,7 +576,9 @@ class Map:
         canvas.concat(matrix)
         
         # Draw filled gray background and hatching around rooms/corridors.
-        if render_enabled("render_crosshatch"):
+        if (render_enabled("render_crosshatch")
+                and crosshatch_shape.bounds.width > 0
+                and crosshatch_shape.bounds.height > 0):
             shading_paint = skia.Paint(
                 AntiAlias=True,
                 Style=skia.Paint.kFill_Style,
@@ -540,7 +587,7 @@ class Map:
             crosshatch_shape.draw(canvas, shading_paint)
 
             # Draw crosshatching pattern using optimized tiled system.
-            if fast_crosshatch:
+            if fast_crosshatch or edited_outline:
                 draw_crosshatches_clipped_tiled(canvas, crosshatch_shape, self.hatch_tile, self.options)
             else:
                 draw_crosshatches_tiled(canvas, crosshatch_shape, self.hatch_tile, self.options)

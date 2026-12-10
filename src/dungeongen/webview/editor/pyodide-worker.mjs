@@ -167,6 +167,19 @@ def __dg_skia_path_smoke():
     if combined is None:
         raise RuntimeError("CanvasKit Path.Op smoke test failed")
 
+    # Regression: a wall removes the right half of the floor. The hatch must
+    # follow the new wall, not remain at the old outside boundary.
+    from dungeongen.map.map import _EditedCrosshatchShape
+
+    floor = skia.Path()
+    floor.addRect(skia.Rect.MakeXYWH(0, 0, 120, 60))
+    removed = skia.Path()
+    removed.addRect(skia.Rect.MakeXYWH(60, 0, 60, 60))
+    floor = skia.Op(floor, removed, skia.PathOp.kDifference_PathOp)
+    outline = _EditedCrosshatchShape(floor, 24)
+    if not outline.contains(70, 30) or outline.contains(110, 30):
+        raise RuntimeError("CanvasKit edited crosshatch smoke test failed")
+
 
 __dg_skia_path_smoke()
 `);

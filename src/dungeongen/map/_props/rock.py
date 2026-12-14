@@ -9,6 +9,7 @@ from dungeongen.constants import CELL_SIZE
 from dungeongen.map.enums import Layers, RockType
 from dungeongen.map._props.prop import Prop, PropType
 from dungeongen.graphics.rotation import Rotation
+from dungeongen.map_assets import MAP_ASSETS
 
 if TYPE_CHECKING:
     from dungeongen.map.map import Map
@@ -21,17 +22,26 @@ MEDIUM_ROCK_MIN_SIZE = 1/10
 MEDIUM_ROCK_MAX_SIZE = 1/6
 
 ROCK_PROP_TYPE = PropType(is_decoration=True)
+ROCK_ASSET = MAP_ASSETS["rock"]
 
 class Rock(Prop):
     """A rock prop with irregular circular shape."""
     
-    def __init__(self, center: Point, radius: float) -> None:
+    def __init__(
+        self,
+        center: Point,
+        radius: float,
+        rotation: Rotation = Rotation.ROT_0,
+        *,
+        outline: list[Point] | None = None,
+    ) -> None:
         """Initialize a rock with position and size.
         
         Args:
             center: Center position in map coordinates (center_x, center_y)
             radius: Final rock radius in drawing units (including any size variations)
-            rotation: Rotation angle (affects perturbation)
+            rotation: Orientation of the rock artwork
+            outline: Saved local outline in drawing units, if available
         """
         # Store rock-specific properties first
         self._radius = radius
@@ -40,83 +50,46 @@ class Rock(Prop):
         boundary = Circle(0, 0, radius)
         
         # Initialize base class
-        super().__init__(ROCK_PROP_TYPE, center, boundary_shape=boundary)
+        super().__init__(ROCK_PROP_TYPE, center, boundary_shape=boundary, rotation=rotation)
         
         # Generate perturbed control points in local coordinates
-        self._control_points = self._generate_control_points()
+        self._control_points = outline if outline is not None else self._generate_control_points()
     
     def _generate_control_points(self) -> List[Point]:
-        """Generate slightly perturbed control points for the rock shape in local coordinates."""
+        """Vary the shared silhouette while retaining the seeded generation sequence."""
         points = []
-        
-        # Generate points around the circle with small random variations
-        for i in range(8):  # Use 8 points for a smoother shape
-            angle = (i * 2 * math.pi / 8)
-            
-            # Add random variation to radius (±40%)
-            radius_variation = random.uniform(-0.4, 0.4)
-            perturbed_radius = self._radius * (1 + radius_variation)
-            
-            # Add some angular variation (±15 degrees)
-            angle_variation = random.uniform(-0.26, 0.26)  # ±15 degrees in radians
-            perturbed_angle = angle + angle_variation
-            
-            # Calculate point position in local coordinates (centered at 0,0)
-            x = perturbed_radius * math.cos(perturbed_angle)
-            y = perturbed_radius * math.sin(perturbed_angle)
-            
-            points.append((x, y))
-            
+        for x, y in ROCK_ASSET["outline"]:
+            radius = self._radius * math.hypot(x, y) * random.uniform(0.9, 1.1)
+            angle = math.atan2(y, x) + random.uniform(-0.04, 0.04)
+            points.append((radius * math.cos(angle), radius * math.sin(angle)))
         return points
-        
+
+    def _outline_path(self, scale: float = 1, offset_x: float = 0, offset_y: float = 0) -> skia.Path:
+        path = skia.Path()
+        first, *rest = self._control_points
+        path.moveTo(first[0] * scale + offset_x, first[1] * scale + offset_y)
+        for x, y in rest:
+            path.lineTo(x * scale + offset_x, y * scale + offset_y)
+        path.close()
+        return path
+
     def _draw_content(self, canvas: skia.Canvas, bounds: Rectangle, layer: Layers = Layers.PROPS) -> None:
-        """Draw the rock using a perturbed circular path on the specified layer."""
         if layer != Layers.PROPS:
             return
-            
-        # Create the rock path
-        path = skia.Path()
-        
-        # Move to first point
-        path.moveTo(self._control_points[0][0], self._control_points[0][1])
-        
-        # Add curved segments between points, including back to start
-        num_points = len(self._control_points)
-        for i in range(num_points + 1):
-            curr_idx = i % num_points
-            next_idx = (i + 1) % num_points
-            curr_point = self._control_points[curr_idx]
-            next_point = self._control_points[next_idx]
-            
-            # Use quadratic curve between points
-            mid_x = (curr_point[0] + next_point[0]) / 2
-            mid_y = (curr_point[1] + next_point[1]) / 2
-            
-            if i == 0:
-                # First point - move to midpoint
-                path.moveTo(mid_x, mid_y)
-            else:
-                # Subsequent points - curve through control point to next midpoint
-                path.quadTo(curr_point[0], curr_point[1], mid_x, mid_y)
 
-        # Draw fill first
-        fill_paint = skia.Paint(
-            AntiAlias=True,
-            Style=skia.Paint.kFill_Style,
-            Color=self._map.options.prop_fill_color
-        )
-        canvas.drawPath(path, fill_paint)
-        
-        # Draw stroke on top
-        stroke_paint = skia.Paint(
+        outline = self._outline_path()
+        canvas.drawPath(outline, skia.Paint(AntiAlias=True, Color=self.options.prop_light_color))
+        dx, dy = ROCK_ASSET["faceOffset"]
+        face = self._outline_path(ROCK_ASSET["faceScale"], dx * self._radius, dy * self._radius)
+        canvas.drawPath(face, skia.Paint(AntiAlias=True, Color=self.options.prop_fill_color))
+        canvas.drawPath(outline, skia.Paint(
             AntiAlias=True,
             Style=skia.Paint.kStroke_Style,
-            StrokeWidth=self._map.options.prop_stroke_width,
-            Color=self._map.options.prop_outline_color,
-            StrokeJoin=skia.Paint.kRound_Join
-        )
-        canvas.drawPath(path, stroke_paint)
-        
+            StrokeWidth=max(1, self._radius * ROCK_ASSET["strokeRadiusRatio"]),
+            Color=self.options.prop_outline_color,
+            StrokeJoin=skia.Paint.kRound_Join,
+        ))
+
     @classmethod
     def create_small(cls) -> 'Rock':
         """Create a small rock."""

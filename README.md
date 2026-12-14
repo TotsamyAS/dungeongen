@@ -72,6 +72,12 @@ The adapted web workflow uses two rendering stages:
 
 The underlying Python package still contains the original map and drawing primitives, including PNG/SVG-oriented rendering APIs, but the supported Dungeon Overlord integration exports JPEG through the service API.
 
+The built-in rock artwork lives in `src/dungeongen/data/map-assets.json`. Both Dungeon Overlord's PixiJS map editor and Dungeongen read this catalog. Outlines use coordinates relative to the rock radius, which is defined in grid cells. Dungeongen applies the map palette and publishes the same catalog to its editor and browser Python bundle.
+
+The Dungeongen Docker build captures the main editor's manual asset catalog using PixiJS in build-stage Chromium. The generated pack contains transparent PNGs plus a manifest of stable IDs, localized names and dimensions in grid cells. It ships with the Python service and browser worker. Dungeongen uses the same PNG for the tile, placement preview and placed object. The service also generates Skia previews of its own assets using the project palette.
+
+For development outside Docker, run `node scripts/map-assets/export-dungeongen.mjs` from the application repository root with Playwright Chromium installed. `MAP_ASSET_CHROMIUM` can point to an existing Chromium executable. The generated pack stays outside Git. New assets registered in the main editor's manual catalog flow into the next Dungeongen image automatically.
+
 ### Production service behavior
 
 - Flask HTTP application.

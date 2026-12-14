@@ -49,6 +49,7 @@ packages = ["src/dungeongen"]
 "src" = ""
 
 [tool.hatch.build]
+artifacts = ["src/dungeongen/data/editor-assets/*"]
 # Include data files
 include = [
     "src/dungeongen/**/*.py",

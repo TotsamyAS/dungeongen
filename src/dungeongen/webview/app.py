@@ -18,6 +18,9 @@ from typing import Any
 
 from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory
 
+from dungeongen.map_assets import EDITOR_ASSETS, EDITOR_ASSET_DIR, MAP_ASSETS
+
+from .editing import MAX_DUNGEON_OBJECTS
 from .project import (
     CANVAS_PADDING_CELLS,
     DEFAULT_GRID_SIZE,
@@ -26,6 +29,7 @@ from .project import (
     default_project,
     edit_project,
     generate_project,
+    native_asset_previews,
     parse_project_bytes,
     checkpoint_project,
     project_bytes,
@@ -167,6 +171,10 @@ def _public_editor_config() -> dict[str, Any]:
         raw_theme_save_timeout = DEFAULT_THEME_SAVE_TIMEOUT_MS
     return {
         "generationLimits": value.get("generationLimits", {}),
+        "mapAssets": MAP_ASSETS,
+        "editorAssets": EDITOR_ASSETS,
+        "nativeAssetPreviews": _native_asset_previews(),
+        "maxDungeonObjects": MAX_DUNGEON_OBJECTS,
         "colorApplyDelayMs": max(0, min(5000, int(raw_delay))),
         "canonicalRenderDelayMs": max(0, min(60_000, int(raw_render_delay))),
         "previewSizePixels": max(32, min(256, int(raw_preview_size))),
@@ -203,6 +211,11 @@ def _editor_response(filename: str, mimetype: str) -> Response:
     response = send_from_directory(EDITOR_ROOT, filename, mimetype=mimetype, max_age=0)
     response.headers["Cache-Control"] = cache_control
     return response
+
+
+@lru_cache(maxsize=1)
+def _native_asset_previews() -> dict[str, str]:
+    return native_asset_previews()
 
 
 def _mint_capability() -> str:
@@ -312,7 +325,8 @@ def _python_core_zip() -> bytes:
             relative = path.relative_to(PYTHON_CORE_ROOT)
             if "__pycache__" in relative.parts or relative.parts[:2] == ("webview", "editor"):
                 continue
-            if path.suffix not in (".py", ".ttf", ".otf", ".woff", ".woff2"):
+            is_asset_catalog = relative.as_posix() == "data/map-assets.json" or relative.parts[:2] == ("data", "editor-assets")
+            if not is_asset_catalog and path.suffix not in (".py", ".ttf", ".otf", ".woff", ".woff2"):
                 continue
             archive.write(path, Path("dungeongen") / relative)
     return output.getvalue()
@@ -351,6 +365,15 @@ def python_core_zip() -> Response:
 @app.get("/dungeon-editor/loadscreen_small.png")
 def editor_loadscreen_image() -> Response:
     return _editor_response("loadscreen_small.png", "image/png")
+
+
+@app.get("/dungeon-editor/map-assets/<asset_id>.png")
+def map_editor_asset(asset_id: str) -> Response:
+    if asset_id not in EDITOR_ASSETS:
+        abort(404)
+    response = send_from_directory(EDITOR_ASSET_DIR, f"{asset_id.removeprefix('map-')}.png", max_age=0)
+    response.headers["Cache-Control"] = _editor_asset_cache_control()
+    return response
 
 
 @app.get("/dungeon-editor/palettes.json")

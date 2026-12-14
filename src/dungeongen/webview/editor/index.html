@@ -492,9 +492,18 @@
 								<svg><use href="#icon-room-class" /></svg
 								><strong class="edit-tool-label" data-label="toolRoomClass"></strong>
 							</button>
+							<button class="edit-tool-tile" data-edit-tool="waterBrush" type="button">
+								<svg><use href="#icon-water" /></svg
+								><strong class="edit-tool-label" data-label="toolWater"></strong>
+							</button>
+							<button class="edit-tool-tile danger" data-edit-tool="eraser" type="button">
+								<svg><use href="#icon-eraser" /></svg
+								><strong class="edit-tool-label" data-label="toolEraser"></strong>
+							</button>
 						</div>
-						<h3 class="tool-group-title" data-label="objectTools"></h3>
+						<h3 class="tool-group-title" data-label="dungeonAssetTools"></h3>
 						<div
+							id="nativeAssetTools"
 							class="edit-tool-grid object-tool-grid"
 							role="group"
 							data-label-aria="objectToolsAria"
@@ -567,15 +576,12 @@
 								<svg><use href="#icon-door" /></svg
 								><strong class="edit-tool-label" data-label="toolDoorSecret"></strong>
 							</button>
-							<button class="edit-tool-tile" data-edit-tool="waterBrush" type="button">
-								<svg><use href="#icon-water" /></svg
-								><strong class="edit-tool-label" data-label="toolWater"></strong>
-							</button>
-							<button class="edit-tool-tile danger" data-edit-tool="eraser" type="button">
-								<svg><use href="#icon-eraser" /></svg
-								><strong class="edit-tool-label" data-label="toolEraser"></strong>
-							</button>
 						</div>
+						<section id="mapAssetSection" hidden>
+							<h3 class="tool-group-title" data-label="mapAssetTools"></h3>
+							<div id="mapAssetTools" class="edit-tool-grid object-tool-grid" role="group"
+								data-label-aria="mapAssetTools"></div>
+						</section>
 						<div class="edit-tool-details">
 							<strong id="editToolTitle"></strong>
 							<p id="editToolHint" class="muted"></p>

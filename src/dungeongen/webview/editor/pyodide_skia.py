@@ -389,6 +389,7 @@ class Canvas:
         self._canvas = canvas
         self._width = int(width) if width is not None else 0
         self._height = int(height) if height is not None else 0
+        self._image_paint: Paint | None = None
 
     def imageInfo(self) -> _ImageInfo:
         return _ImageInfo(self._width, self._height)
@@ -451,6 +452,13 @@ class Canvas:
     def drawPicture(self, picture: "Picture") -> None:
         self._canvas.drawPicture(picture._picture)
 
+    def drawImageRect(self, image: "Image", bounds: Rect) -> None:
+        source = _CK.XYWHRect(0, 0, image._image.width(), image._image.height())
+        if self._image_paint is None:
+            # Pyodide passes None as undefined, which CanvasKit rejects here.
+            self._image_paint = Paint(AntiAlias=True)
+        self._canvas.drawImageRect(image._image, source, bounds._js(), self._image_paint._paint)
+
 
 class _Data:
     def __init__(self, value: Any):
@@ -469,6 +477,13 @@ class _Data:
 class Image:
     def __init__(self, image: Any):
         self._image = image
+
+    @staticmethod
+    def MakeFromEncoded(payload: bytes) -> "Image | None":
+        array = Uint8Array.new(len(payload))
+        array.assign(payload)
+        image = _CK.MakeImageFromEncoded(array)
+        return None if image is None else Image(image)
 
     def encodeToData(self, fmt: Any = kPNG, quality: int = 100) -> _Data | None:
         image_format = _CK.ImageFormat.JPEG if fmt == kJPEG else _CK.ImageFormat.PNG

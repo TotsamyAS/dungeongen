@@ -7,6 +7,8 @@ import uuid
 from collections import deque
 from typing import Any, Iterable
 
+from dungeongen.map_assets import EDITOR_ASSETS, editor_asset_size
+
 from .project_types import ProjectValidationError
 
 Cell = tuple[int, int]
@@ -19,10 +21,11 @@ MAX_DUNGEON_OBJECTS = 2048
 MAX_STRUCTURE_REVISION = 2**31 - 1
 ROOM_MIN_SPAN = 4
 ROOM_KINDS = frozenset(("generated", "round", "auto", "merged"))
-PROP_OBJECT_TYPES = frozenset((
+NATIVE_PROP_TYPES = frozenset((
     "coffin", "dais", "altar", "fountain", "column_round", "column_square",
     "rock_small", "rock_medium", "rock_large",
 ))
+PROP_OBJECT_TYPES = NATIVE_PROP_TYPES | EDITOR_ASSETS.keys()
 LAYOUT_OBJECT_TYPES = {
     "door_open": ("doors", "open"),
     "door_closed": ("doors", "closed"),
@@ -252,7 +255,7 @@ def normalize_structure(value: Any, layout: Any) -> dict[str, Any] | None:
     objects: list[dict[str, Any]] = []
     object_ids: set[str] = set()
     for raw in raw_objects:
-        if not isinstance(raw, dict) or raw.get("type") not in PROP_OBJECT_TYPES:
+        if not isinstance(raw, dict) or not isinstance(raw.get("type"), str) or raw["type"] not in PROP_OBJECT_TYPES:
             raise ProjectValidationError("invalidProject")
         object_id = raw.get("id")
         if not isinstance(object_id, str) or not object_id or len(object_id) > 64 or object_id in object_ids:
@@ -272,7 +275,16 @@ def normalize_structure(value: Any, layout: Any) -> dict[str, Any] | None:
         if not isinstance(raw_cells, list):
             raise ProjectValidationError("invalidProject")
         object_cells = {_read_cell(cell, bounds) for cell in raw_cells}
-        if not object_cells or len(object_cells) > 16:
+        if raw["type"] in EDITOR_ASSETS:
+            if not object_cells or x != int(x) or y != int(y):
+                raise ProjectValidationError("invalidProject")
+            left = min(cell[0] for cell in object_cells)
+            top = min(cell[1] for cell in object_cells)
+            width = max(cell[0] for cell in object_cells) - left + 1
+            height = max(cell[1] for cell in object_cells) - top + 1
+            if (left, top) != (x, y) or len(object_cells) != width * height or not object_cells <= floor:
+                raise ProjectValidationError("invalidProject")
+        elif not object_cells or len(object_cells) > 16:
             raise ProjectValidationError("invalidProject")
         size = raw.get("size")
         if size is not None and (
@@ -523,12 +535,12 @@ def _reclassify(structure: dict[str, Any]) -> None:
 
 
 def _object_footprint(object_type: str, cell: Cell, rotation: int) -> set[Cell]:
-    width, height = {
-        "dais": (3, 2),
-        "coffin": (1, 2),
-    }.get(object_type, (1, 1))
-    if rotation % 2:
-        width, height = height, width
+    if object_type in EDITOR_ASSETS:
+        width, height = editor_asset_size(object_type, rotation)
+    else:
+        width, height = {"dais": (3, 2), "coffin": (1, 2)}.get(object_type, (1, 1))
+        if rotation % 2:
+            width, height = height, width
     return {
         (x, y)
         for y in range(cell[1], cell[1] + height)
@@ -548,7 +560,7 @@ def _place_dungeon_object(
     structure: dict[str, Any], layout: dict[str, Any], operation: dict[str, Any], bounds: tuple[int, int, int, int]
 ) -> set[Cell]:
     object_type = operation.get("objectType")
-    if object_type not in PROP_OBJECT_TYPES and object_type not in LAYOUT_OBJECT_TYPES:
+    if not isinstance(object_type, str) or (object_type not in PROP_OBJECT_TYPES and object_type not in LAYOUT_OBJECT_TYPES):
         raise ProjectValidationError("invalidEdit")
     cell = _read_cell(operation.get("cell"), bounds)
     rotation = operation.get("rotation", 0)

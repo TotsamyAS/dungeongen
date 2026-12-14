@@ -114,6 +114,61 @@ def test_eraser_removes_generated_decoration_by_stable_id() -> None:
     assert structure["objects"] == []
 
 
+def test_persisted_rock_appears_and_rotates_in_svg_and_jpeg() -> None:
+    from dungeongen.webview.project import default_project, render_project_jpeg, render_project_svg
+
+    structure, layout = editable_objects_fixture()
+    project = default_project()
+    project.update({"layout": layout, "structure": structure})
+    empty_svg = render_project_svg(project)
+    empty_jpeg = render_project_jpeg(project)
+
+    structure, _ = apply_structure_operation(
+        structure,
+        layout,
+        {"type": "placeObject", "objectType": "rock_large", "cell": [1, 1], "rotation": 0},
+    )
+    project["structure"] = structure
+    rock_svg = render_project_svg(project)
+    rock_jpeg = render_project_jpeg(project)
+    assert rock_svg != empty_svg
+    assert rock_jpeg != empty_jpeg
+
+    structure["objects"][0]["rotation"] = 1
+    assert render_project_svg(project) != rock_svg
+    assert render_project_jpeg(project) != rock_jpeg
+
+
+def test_catalog_asset_uses_grid_size_and_survives_exports(monkeypatch, tmp_path) -> None:
+    import skia
+    from dungeongen.map_assets import EDITOR_ASSETS
+    from dungeongen.webview import editing, editor_assets
+    from dungeongen.webview.project import default_project, render_project_jpeg, render_project_svg
+
+    asset_id = "map-fixture"
+    monkeypatch.setitem(EDITOR_ASSETS, asset_id, {"width": 1.5, "height": 0.6})
+    monkeypatch.setattr(editing, "PROP_OBJECT_TYPES", editing.PROP_OBJECT_TYPES | {asset_id})
+    monkeypatch.setattr(editor_assets, "EDITOR_ASSET_DIR", tmp_path)
+    sample = skia.Surface(90, 36)
+    sample.getCanvas().clear(skia.ColorRED)
+    image = sample.makeImageSnapshot().encodeToData()
+    (tmp_path / "fixture.png").write_bytes(bytes(image))
+
+    structure, layout = editable_objects_fixture()
+    project = default_project()
+    project.update({"layout": layout, "structure": structure})
+    empty_jpeg = render_project_jpeg(project)
+    operation = {"type": "placeObject", "objectType": asset_id, "cell": [2, 1], "rotation": 1}
+    structure, _ = apply_structure_operation(structure, layout, operation)
+    assert structure["objects"][0]["cells"] == [[2, 1], [2, 2]]
+    project["structure"] = structure
+    assert "data:image/png;base64" in render_project_svg(project)
+    assert render_project_jpeg(project) != empty_jpeg
+
+    with pytest.raises(ProjectValidationError, match="invalidPlacement"):
+        apply_structure_operation(structure, layout, operation)
+
+
 def test_water_brush_unions_floor_cells_and_eraser_removes_one_cell() -> None:
     structure, layout = editable_objects_fixture()
 

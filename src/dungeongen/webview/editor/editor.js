@@ -89,6 +89,11 @@ try {
 	document.documentElement.dataset.theme = 'dark';
 }
 const dictionaries = new Map();
+let sharedRockAsset = null;
+let mapEditorAssets = {};
+let nativeAssetPreviews = {};
+let assetPreviewAppearance = '';
+let maxDungeonObjects = null;
 let labels = {};
 let hostState = {
 	projects: [],
@@ -644,6 +649,12 @@ async function loadEditorConfig() {
 		});
 		if (!response.ok) return;
 		const config = await response.json();
+		sharedRockAsset = config.mapAssets?.rock ?? null;
+		mapEditorAssets = config.editorAssets ?? {};
+		nativeAssetPreviews = config.nativeAssetPreviews ?? {};
+		if (Number.isInteger(config.maxDungeonObjects)) maxDungeonObjects = config.maxDungeonObjects;
+		renderMapAssetTools();
+		renderNativeAssetTools();
 		for(const option of elements.fields.size.options) {
  const limit=Number(config?.generationLimits?.[option.value]);
  if(Number.isInteger(limit)&&limit>0) {
@@ -760,7 +771,7 @@ function applyLabels() {
 	});
 	document.querySelectorAll('[data-edit-tool]').forEach((button) => {
 		const labelKey = button.querySelector('[data-label]')?.dataset.label;
-		const text = t(labelKey ?? 'objectPlacementTitle');
+		const text = mapEditorAssets[button.dataset.editTool]?.label ?? t(labelKey ?? 'objectPlacementTitle');
 		button.setAttribute('aria-label', text);
 		button.dataset.tooltip = text;
 	});
@@ -792,7 +803,7 @@ function renderEditingTool() {
 		?.dataset.label;
 	elements.editToolTitle.textContent = content
 		? t(content[0])
-		: t(objectLabel ?? 'objectPlacementTitle');
+		: (mapEditorAssets[activeTool]?.label ?? t(objectLabel ?? 'objectPlacementTitle'));
 	elements.editToolHint.textContent = content
 		? t(content[1])
 		: t(activeTool.startsWith('door_') ? 'doorPlacementHint' : 'objectPlacementHint');
@@ -1234,6 +1245,58 @@ function writeAppearance(value, { preservePaletteSelection = false } = {}) {
 	for (const [key, input] of Object.entries(elements.colors)) input.value = appearance[key];
 	if (!preservePaletteSelection) setPaletteNameFromAppearance(appearance);
 	syncColorPreset(appearance);
+	renderNativeAssetTools(appearance);
+}
+
+function mapAssetUrl(type) {
+	return `/dungeon-editor/map-assets/${encodeURIComponent(type)}.png${editorAssetQuery}`;
+}
+
+function addAssetPreview(button) {
+	const preview = document.createElement('img');
+	preview.className = 'asset-preview-image';
+	preview.alt = '';
+	preview.draggable = false;
+	preview.decoding = 'async';
+	button.append(preview);
+	return preview;
+}
+
+function renderMapAssetTools() {
+	const grid = document.getElementById('mapAssetTools');
+	const assets = Object.entries(mapEditorAssets);
+	document.getElementById('mapAssetSection').hidden = !assets.length;
+	for (const [type, asset] of assets) {
+		propTools.add(type);
+		editingTools.add(type);
+		rotatableTools.add(type);
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.className = 'edit-tool-tile';
+		button.dataset.editTool = type;
+		button.dataset.tooltip = asset.label;
+		button.setAttribute('aria-label', asset.label);
+		button.setAttribute('aria-pressed', 'false');
+		const preview = addAssetPreview(button);
+		preview.loading = 'lazy';
+		preview.src = mapAssetUrl(type);
+		bindEditToolButton(button);
+		grid.append(button);
+	}
+}
+
+function renderNativeAssetTools(appearance = normalizeAppearance(currentProject?.appearance)) {
+	const signature = JSON.stringify(appearance);
+	if (signature === assetPreviewAppearance || !Object.keys(nativeAssetPreviews).length) return;
+	assetPreviewAppearance = signature;
+	document.querySelector('[data-tool-panel="editing"]')
+		.style.setProperty('--asset-preview-background', appearance.floor);
+	for (const button of document.querySelectorAll('#nativeAssetTools [data-edit-tool]')) {
+		const template = nativeAssetPreviews[button.dataset.editTool];
+		if (!template) continue;
+		const preview = button.querySelector('.asset-preview-image') ?? addAssetPreview(button);
+		preview.src = `data:image/svg+xml,${encodeURIComponent(styledSvg(template, appearance))}`;
+	}
 }
 
 function readAppearance() {
@@ -1888,7 +1951,8 @@ function xorshiftRandom(state) {
 }
 
 function defaultRockSize(type) {
-	return { rock_small: 0.08, rock_medium: 0.135, rock_large: 0.21 }[type] ?? 0.135;
+	return sharedRockAsset?.radiiCells[type.slice(5)] ??
+		({ rock_small: 0.08, rock_medium: 0.135, rock_large: 0.21 }[type] ?? 0.135);
 }
 
 function rockShapePoints(object) {
@@ -1896,6 +1960,9 @@ function rockShapePoints(object) {
 		return object.shape.map((point) => [Number(point[0]) * cellSize, Number(point[1]) * cellSize]);
 	}
 	const radius = Number(object.size) || defaultRockSize(object.type);
+	if (sharedRockAsset) {
+		return sharedRockAsset.outline.map(([x, y]) => [x * radius * cellSize, y * radius * cellSize]);
+	}
 	const state = { value: fnv1a32(String(object.id ?? object.type)) };
 	return Array.from({ length: 8 }, (_, index) => {
 		const radiusVariation = xorshiftRandom(state) * 0.8 - 0.4;
@@ -1930,8 +1997,10 @@ function appendLightweightObject(parent, object, extraClass = '') {
 	const fill = appearance.floor;
 	const outline = appearance.walls;
 	const light = appearance.shadow;
-	const cx = bounds.x + bounds.width / 2;
-	const cy = bounds.y + bounds.height / 2;
+	const isRock = object.type.startsWith('rock_');
+	const [cx, cy] = isRock && Number.isFinite(object.x) && Number.isFinite(object.y)
+		? mapPixel([object.x, object.y])
+		: [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
 	const rotation = (((Number(object.rotation) || 0) % 4) + 4) % 4;
 	const group = svgElement('g', {
 		class: `structure-object structure-object-${object.type} ${extraClass}`.trim(),
@@ -1939,7 +2008,17 @@ function appendLightweightObject(parent, object, extraClass = '') {
 		'data-object-id': object.id ?? ''
 	});
 
-	if (object.type.startsWith('column_')) {
+	const mapAsset = mapEditorAssets[object.type];
+	if (mapAsset) {
+		const [localWidth, localHeight] = rotation % 2
+			? [bounds.height, bounds.width] : [bounds.width, bounds.height];
+		const scale = Math.min(1, localWidth / (mapAsset.width * cellSize), localHeight / (mapAsset.height * cellSize));
+		const width = mapAsset.width * cellSize * scale;
+		const height = mapAsset.height * cellSize * scale;
+		group.append(svgElement('image', {
+			href: mapAssetUrl(object.type), x: cx - width / 2, y: cy - height / 2, width, height
+		}));
+	} else if (object.type.startsWith('column_')) {
 		const shadowAttrs =
 			object.type === 'column_round'
 				? { cx: cx + 6, cy: cy + 8, r: cellSize / 6 + 3, fill: appearance.shadow, stroke: 'none' }
@@ -1967,7 +2046,28 @@ function appendLightweightObject(parent, object, extraClass = '') {
 			svgElement(object.type === 'column_round' ? 'circle' : 'rect', shadowAttrs),
 			svgElement(object.type === 'column_round' ? 'circle' : 'rect', shapeAttrs)
 		);
-	} else if (object.type.startsWith('rock_')) {
+	} else if (isRock && sharedRockAsset) {
+		const points = rockShapePoints(object);
+		const radius = (Number(object.size) || defaultRockSize(object.type)) * cellSize;
+		const [dx, dy] = sharedRockAsset.faceOffset;
+		group.append(
+			svgElement('path', {
+				d: polygonPath(points.map(([x, y]) => [cx + x, cy + y])),
+				fill: light,
+				stroke: outline,
+				'stroke-width': Math.max(1, radius * sharedRockAsset.strokeRadiusRatio),
+				'stroke-linejoin': 'round'
+			}),
+			svgElement('path', {
+				d: polygonPath(points.map(([x, y]) => [
+					cx + x * sharedRockAsset.faceScale + dx * radius,
+					cy + y * sharedRockAsset.faceScale + dy * radius
+				])),
+				fill,
+				stroke: 'none'
+			})
+		);
+	} else if (isRock) {
 		group.append(
 			svgElement('path', {
 				d: rockPath(rockShapePoints(object), cx, cy),
@@ -2691,6 +2791,7 @@ function renderSpawnOverlay() {
 }
 
 function renderSpawnDiagnostics() {
+	if (activePanel !== 'spawn' && !spawnOverlayVisible) return;
 	const data =
 		currentProject?.spawnData ?? (currentProject ? refreshProjectSpawnData(currentProject) : null);
 	const enabled = Boolean(data);
@@ -2783,7 +2884,9 @@ function gestureCells(gesture, current, shiftKey = false) {
 }
 
 function objectFootprint(tool, cell, rotation = objectRotation) {
-	let [width, height] = tool === 'dais' ? [3, 2] : tool === 'coffin' ? [1, 2] : [1, 1];
+	const asset = mapEditorAssets[tool];
+	let [width, height] = asset ? [Math.ceil(asset.width), Math.ceil(asset.height)]
+		: tool === 'dais' ? [3, 2] : tool === 'coffin' ? [1, 2] : [1, 1];
 	if (rotation % 2) [width, height] = [height, width];
 	const cells = [];
 	for (let y = cell[1]; y < cell[1] + height; y += 1) {
@@ -2905,8 +3008,11 @@ function placementPreview(tool, cell) {
 	}
 	const cells = objectFootprint(tool, cell);
 	let valid = cells.every((value) => index.floor.has(cellKey(value)));
-	if (valid && propTools.has(tool) && !tool.startsWith('rock_')) {
-		valid = cells.every((value) => !index.occupied.has(cellKey(value)));
+	if (valid && propTools.has(tool)) {
+		const count = currentProject.structure.objects?.length ?? 0;
+		valid =
+			(maxDungeonObjects === null || count < maxDungeonObjects) &&
+			(tool.startsWith('rock_') || cells.every((value) => !index.occupied.has(cellKey(value))));
 	}
 	if (valid && layoutTools.has(tool)) {
 		valid = layoutItemsAt(cell, index).length === 0;
@@ -3486,7 +3592,6 @@ function renderStructureOverlay() {
 	elements.structureOverlay.replaceChildren();
 	const structure = currentProject?.structure;
 	if (!structure || !structureNeedsRender()) return;
-	if (browserPythonEnabled('render') && hasBrowserCanvasImage()) return;
 	const currentFloor = new Set((structure.floorCells ?? []).map(cellKey));
 	const renderedFloor = new Set(
 		(structure.renderedFloorCells ?? structure.floorCells ?? []).map(cellKey)
@@ -3855,6 +3960,8 @@ async function redoEdit() {
 async function commitStructure(operation) {
 	if (!canEditMap()) return;
 	const decorationOperation = isDecorationOperation(operation);
+	const placePropLocally =
+		operation.type === 'placeObject' && maxDungeonObjects !== null && propTools.has(operation.objectType);
 	if (operation.type === 'placeObject' && !operation.objectId)
 		operation.objectId = currentPlacementObjectId();
 	const requestId = newEditRequestId();
@@ -3866,7 +3973,7 @@ async function commitStructure(operation) {
 		});
 	};
 	const previous = currentProject;
-	const historySnapshot = cloneProject();
+	const historySnapshot = cloneProject({ ...previous, spawnData: null });
 	const previousRenderSvg = previous?.renderSvg ?? null;
 	const previousClientRevision = Number(previous?.clientRevision ?? 0);
 	let next = null;
@@ -3875,7 +3982,12 @@ async function commitStructure(operation) {
 	let pythonApplied = false;
 	editing = true;
 	try {
-		if (browserPythonEnabled('editRender') && !(fastMode && workspaceView === 'structure')) {
+		if (placePropLocally) {
+			const startedAt = performance.now();
+			next = applyLocalDecorationOperation(previous, operation);
+			timing('client_apply_decoration', performance.now() - startedAt);
+		}
+		if (!next && browserPythonEnabled('editRender') && !(fastMode && workspaceView === 'structure')) {
 			try {
 				const startedAt = performance.now();
 				browserResult = await callBrowserPython(
@@ -3920,7 +4032,9 @@ async function commitStructure(operation) {
 			renderSvg: browserRendered ? null : previousRenderSvg,
 			clientRevision: previousClientRevision + 1
 		};
-		if (!pythonApplied) {
+		if (placePropLocally) {
+			next.spawnData = null;
+		} else if (!pythonApplied) {
 			const startedAt = performance.now();
 			refreshProjectSpawnData(next);
 			timing('client_spawn_data_refresh', performance.now() - startedAt);
@@ -3940,12 +4054,15 @@ async function commitStructure(operation) {
 			pendingClassificationCells.add(cellKey(operation.cell));
 		if (decorationOperation && !browserRendered) refreshPendingDecorationObjects();
 		pushHistory(historySnapshot);
-		writeParameters(currentProject.parameters);
-		writeAppearance(currentProject.appearance, { preservePaletteSelection: true });
+		if (!placePropLocally) {
+			writeParameters(currentProject.parameters);
+			writeAppearance(currentProject.appearance, { preservePaletteSelection: true });
+		}
 		localStatus = 'statusUnsaved';
-		markWorkingCopyDirty(
-			decorationOperation ? Math.min(canonicalRenderDelayMs, 750) : canonicalRenderDelayMs
-		);
+		const renderDelay = decorationOperation ? Math.min(canonicalRenderDelayMs, 750) : canonicalRenderDelayMs;
+		markWorkingCopyDirty(renderDelay);
+		if (placePropLocally && fastMode && workspaceView === 'preview')
+			scheduleCanonicalRender(renderDelay);
 		renderEditPreview();
 	} catch {
 		localStatus = 'errorEditFailed';
@@ -4244,6 +4361,7 @@ function activateTool(name) {
 	document.querySelectorAll('[data-tool-panel]').forEach((panel) => {
 		panel.classList.toggle('active', panel.dataset.toolPanel === name);
 	});
+	if (name === 'spawn') renderSpawnDiagnostics();
 }
 
 document.querySelectorAll('[data-tool-button]').forEach((button) => {
@@ -4259,7 +4377,7 @@ if (elements.spawnOverlayToggle) {
 		renderSpawnDiagnostics();
 	});
 }
-document.querySelectorAll('[data-edit-tool]').forEach((button) => {
+function bindEditToolButton(button) {
 	button.addEventListener('pointerenter', () => showEditToolTooltip(button));
 	button.addEventListener('pointerleave', () => hideEditToolTooltip(button));
 	button.addEventListener('focus', () => showEditToolTooltip(button));
@@ -4272,7 +4390,8 @@ document.querySelectorAll('[data-edit-tool]').forEach((button) => {
 		renderEditPreview();
 		renderEditingTool();
 	});
-});
+}
+document.querySelectorAll('[data-edit-tool]').forEach(bindEditToolButton);
 
 async function setWorkspaceView(view) {
 	if (!fastMode || !['structure', 'preview'].includes(view)) return;

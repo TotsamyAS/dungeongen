@@ -36,6 +36,8 @@ from dungeongen.layout import (
     SymmetryType,
 )
 from dungeongen.constants import CELL_SIZE
+from dungeongen.map_assets import EDITOR_ASSETS
+from .editor_assets import draw_editor_assets
 from dungeongen.graphics.shapes import Circle, Rectangle
 from dungeongen.fonts import get_number_typeface
 from dungeongen.options import Options
@@ -788,6 +790,7 @@ def materialize_project_objects(project: dict[str, Any]) -> None:
 def _make_persisted_prop(item: dict[str, Any], map_bounds: tuple[int, int, int, int]) -> Any:
     from dungeongen.graphics.rotation import Rotation
     from dungeongen.map.props import Altar, Coffin, Column, ColumnType, Dias, Fountain, Rock
+    from dungeongen.map_assets import MAP_ASSETS
 
     x = (float(item["x"]) - map_bounds[0]) * CELL_SIZE
     y = (float(item["y"]) - map_bounds[1]) * CELL_SIZE
@@ -804,25 +807,65 @@ def _make_persisted_prop(item: dict[str, Any], map_bounds: tuple[int, int, int, 
     if object_type in ("column_round", "column_square"):
         column_type = ColumnType.SQUARE if object_type == "column_square" else ColumnType.ROUND
         return Column((x, y), column_type, rotation)
-    radius = float(item.get("size", {
-        "rock_small": 0.08,
-        "rock_medium": 0.135,
-        "rock_large": 0.21,
-    }[object_type])) * CELL_SIZE
+    asset = MAP_ASSETS["rock"]
+    default_radius = asset["radiiCells"][object_type.removeprefix("rock_")]
+    radius = float(item.get("size", default_radius)) * CELL_SIZE
     raw_shape = item.get("shape")
     if isinstance(raw_shape, list) and len(raw_shape) == 8:
-        rock = Rock((x, y), radius)
-        rock._control_points = [
-            (float(point[0]) * CELL_SIZE, float(point[1]) * CELL_SIZE)
-            for point in raw_shape
-        ]
-        return rock
-    random_state = random.getstate()
-    random.seed(int(hashlib.sha256(item["id"].encode("utf-8")).hexdigest()[:8], 16))
-    try:
-        return Rock((x, y), radius)
-    finally:
-        random.setstate(random_state)
+        outline = [(float(px) * CELL_SIZE, float(py) * CELL_SIZE) for px, py in raw_shape]
+    else:
+        outline = [(px * radius, py * radius) for px, py in asset["outline"]]
+    return Rock((x, y), radius, rotation, outline=outline)
+
+
+def native_asset_previews() -> dict[str, str]:
+    from dungeongen.graphics.rotation import Rotation
+    from dungeongen.map.door import Door, DoorOrientation, DoorType as MapDoorType
+    from dungeongen.map.enums import Layers, RoomDirection
+    from dungeongen.map.exit import Exit as MapExit
+    from dungeongen.map.map import Map
+    from dungeongen.map.props import StairsProp
+    from .editing import NATIVE_PROP_TYPES
+
+    previews = {}
+    options = _render_options(TEMPLATE_APPEARANCE)
+    preview_map = Map(options)
+    objects = {
+        kind: _make_persisted_prop({"type": kind, "x": 0, "y": 0, "rotation": 0}, (0, 0, 0, 0))
+        for kind in sorted(NATIVE_PROP_TYPES)
+    }
+    objects.update({
+        "stairs_up": StairsProp((0, 0), Rotation.ROT_0),
+        "stairs_down": StairsProp((0, 0), Rotation.ROT_180),
+        "entrance": MapExit(0, 0, RoomDirection.NORTH),
+        "exit": MapExit(0, 0, RoomDirection.SOUTH),
+    })
+    for kind in ("open", "closed", "locked", "secret"):
+        door_type = MapDoorType.OPEN if kind in ("open", "secret") else MapDoorType.CLOSED
+        door = Door(0, 0, DoorOrientation.VERTICAL, door_type)
+        door._connects_corridor_walls = True
+        objects[f"door_{kind}"] = door
+
+    for kind, obj in objects.items():
+        obj._map = preview_map
+        bounds = Rectangle(0, 0, CELL_SIZE, CELL_SIZE) if isinstance(obj, (Door, MapExit)) else obj.bounds
+        padding = CELL_SIZE * 0.22
+        stream = skia.DynamicMemoryWStream()
+        canvas = skia.SVGCanvas.Make(
+            skia.Rect.MakeWH(bounds.width + padding * 2, bounds.height + padding * 2), stream
+        )
+        canvas.translate(padding - bounds.x, padding - bounds.y)
+        if isinstance(obj, Door) and obj.open:
+            obj.shape.draw(canvas, skia.Paint(AntiAlias=True, Color=options.room_color))
+            obj.shape.draw(canvas, skia.Paint(
+                AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=options.border_width,
+                Color=options.border_color,
+            ))
+        for layer in (Layers.SHADOW, Layers.PROPS, Layers.OVERLAY):
+            obj.draw(canvas, layer)
+        del canvas
+        previews[kind] = stream.detachAsData().bytes().decode("utf-8")
+    return previews
 
 
 def _apply_persisted_objects(dungeon_map: Any, project: dict[str, Any]) -> None:
@@ -830,6 +873,8 @@ def _apply_persisted_objects(dungeon_map: Any, project: dict[str, Any]) -> None:
     map_bounds = tuple(structure["mapBounds"])
     elements = [element for element in dungeon_map.elements if element.__class__.__name__ != "Exit"]
     for item in structure.get("objects", []):
+        if item["type"] in EDITOR_ASSETS:
+            continue
         prop = _make_persisted_prop(item, map_bounds)
         center = prop.grid_bounds.center if prop.grid_bounds else prop.bounds.center
         container = next((element for element in elements if element.contains_point(*center)), None)
@@ -966,6 +1011,8 @@ def render_project_svg(
             canvas, transform, timing=timing, fast_crosshatch=True, render_flags=render_flags
         )
     with _timed_edit_stage(timing, "room_numbers"):
+        if render_flags is None or render_flags.get("render_region_props", True):
+            draw_editor_assets(canvas, project, transform)
         if render_flags is None or render_flags.get("room_numbers", True) is not False:
             _draw_structure_numbers(canvas, project, transform, TEMPLATE_APPEARANCE)
     with _timed_edit_stage(timing, "svg_serialization"):
@@ -1152,6 +1199,8 @@ def _render_normalized_project_browser_canvas(
             render_flags=render_flags,
         )
     with _timed_edit_stage(timing, "room_numbers"):
+        if render_flags is None or render_flags.get("render_region_props", True):
+            draw_editor_assets(canvas, project, transform)
         if render_flags is None or render_flags.get("room_numbers", True) is not False:
             _draw_structure_numbers(canvas, project, transform, project["appearance"])
     with _timed_edit_stage(timing, "browser_canvas_flush"):
@@ -1213,6 +1262,7 @@ def render_project_jpeg(value: Any, quality: int = 92) -> bytes:
     transform.setScale(grid_size / CELL_SIZE, grid_size / CELL_SIZE)
     transform.postTranslate(padding, padding)
     dungeon_map.render(canvas, transform)
+    draw_editor_assets(canvas, project, transform)
     _draw_structure_numbers(canvas, project, transform, project["appearance"])
     from .atmosphere import apply_atmosphere
     data = apply_atmosphere(surface.makeImageSnapshot(), project.get("atmosphere")).encodeToData(skia.kJPEG, quality)

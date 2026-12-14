@@ -90,6 +90,8 @@
 	"editingToolsAria": "Инструменты редактирования структуры",
 	"structureTools": "Структура",
 	"objectTools": "Объекты и окружение",
+	"dungeonAssetTools": "Ассеты подземелья",
+	"mapAssetTools": "Ассеты редактора карт",
 	"objectToolsAria": "Инструменты размещения объектов подземелья",
 	"toolCoffin": "Гроб",
 	"toolDais": "Помост",

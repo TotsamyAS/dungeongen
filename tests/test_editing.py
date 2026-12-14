@@ -169,6 +169,46 @@ def test_catalog_asset_uses_grid_size_and_survives_exports(monkeypatch, tmp_path
         apply_structure_operation(structure, layout, operation)
 
 
+def test_catalog_svg_variant_keeps_its_footprint_and_artwork(monkeypatch, tmp_path) -> None:
+    from dungeongen.map_assets import EDITOR_ASSETS
+    from dungeongen.webview import editing, editor_assets
+    from dungeongen.webview.project import default_project, normalize_project, render_project_jpeg, render_project_svg
+
+    asset_id = "map-vector-fixture"
+    monkeypatch.setitem(EDITOR_ASSETS, asset_id, {
+        "width": 1.5, "height": 0.6,
+        "variants": [{"width": 1.5, "height": 0.6}, {"width": 0.6, "height": 1.5}],
+    })
+    monkeypatch.setattr(editing, "PROP_OBJECT_TYPES", editing.PROP_OBJECT_TYPES | {asset_id})
+    monkeypatch.setattr(editor_assets, "EDITOR_ASSET_DIR", tmp_path)
+    for variant, color, width, height in [(0, "ff0000", 90, 36), (1, "0000ff", 36, 90)]:
+        (tmp_path / f"vector-fixture-{variant}.svg").write_text(
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}">'
+            '<g transform="matrix(1 0 0 1 0 0)">'
+            f'<path d="M 0 0 L {width} 0 L 0 {height} Z" fill="#{color}" fill-opacity="1"/>'
+            '</g></svg>',
+            encoding="utf-8",
+        )
+
+    structure, layout = editable_objects_fixture()
+    structure, _ = apply_structure_operation(structure, layout, {
+        "type": "placeObject", "objectType": asset_id, "cell": [1, 1], "rotation": 1, "variant": 1,
+    })
+    project = default_project()
+    project.update({"layout": layout, "structure": structure})
+    restored = normalize_project(project)
+    placed = restored["structure"]["objects"][0]
+    assert placed["variant"] == 1
+    assert placed["cells"] == [[1, 1], [2, 1]]
+    svg = render_project_svg(restored)
+    assert "data:image/png" not in svg
+    jpeg = render_project_jpeg(restored)
+
+    del placed["variant"]
+    assert render_project_svg(restored) != svg
+    assert render_project_jpeg(restored) != jpeg
+
+
 def test_water_brush_unions_floor_cells_and_eraser_removes_one_cell() -> None:
     structure, layout = editable_objects_fixture()
 

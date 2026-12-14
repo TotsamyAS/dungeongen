@@ -37,7 +37,7 @@ from dungeongen.layout import (
 )
 from dungeongen.constants import CELL_SIZE
 from dungeongen.map_assets import EDITOR_ASSETS
-from .editor_assets import draw_editor_assets
+from .editor_assets import draw_editor_assets, editor_assets_svg
 from dungeongen.graphics.shapes import Circle, Rectangle
 from dungeongen.fonts import get_number_typeface
 from dungeongen.options import Options
@@ -1011,13 +1011,29 @@ def render_project_svg(
             canvas, transform, timing=timing, fast_crosshatch=True, render_flags=render_flags
         )
     with _timed_edit_stage(timing, "room_numbers"):
+        asset_layer = ""
         if render_flags is None or render_flags.get("render_region_props", True):
-            draw_editor_assets(canvas, project, transform)
+            draw_editor_assets(canvas, project, transform, raster_only=True)
+            asset_layer = editor_assets_svg(project, grid_size, resolved_padding)
+        number_layer = ""
         if render_flags is None or render_flags.get("room_numbers", True) is not False:
-            _draw_structure_numbers(canvas, project, transform, TEMPLATE_APPEARANCE)
+            if asset_layer and project["parameters"]["showNumbers"]:
+                # Keep the room labels above the asset instances without drawing the vectors twice.
+                number_stream = skia.DynamicMemoryWStream()
+                number_canvas = skia.SVGCanvas.Make(skia.Rect.MakeWH(canvas_width, canvas_height), number_stream)
+                _draw_structure_numbers(number_canvas, project, transform, TEMPLATE_APPEARANCE)
+                del number_canvas
+                numbers = number_stream.detachAsData().bytes().decode("utf-8")
+                number_layer = numbers[numbers.index(">", numbers.index("<svg")) + 1:numbers.rindex("</svg>")]
+            else:
+                _draw_structure_numbers(canvas, project, transform, TEMPLATE_APPEARANCE)
     with _timed_edit_stage(timing, "svg_serialization"):
         del canvas
-        return stream.detachAsData().bytes().decode("utf-8")
+        svg = stream.detachAsData().bytes().decode("utf-8")
+        if not asset_layer:
+            return svg
+        closing = svg.rindex("</svg>")
+        return svg[:closing] + asset_layer + number_layer + svg[closing:]
 
 
 def _generate_dungeon(parameters: dict[str, Any]) -> tuple[Dungeon, list[Any], str]:

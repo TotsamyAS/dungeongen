@@ -369,9 +369,19 @@ def editor_loadscreen_image() -> Response:
 
 @app.get("/dungeon-editor/map-assets/<asset_id>.png")
 def map_editor_asset(asset_id: str) -> Response:
-    if asset_id not in EDITOR_ASSETS:
+    if asset_id not in EDITOR_ASSETS or EDITOR_ASSETS[asset_id].get("variants"):
         abort(404)
     response = send_from_directory(EDITOR_ASSET_DIR, f"{asset_id.removeprefix('map-')}.png", max_age=0)
+    response.headers["Cache-Control"] = _editor_asset_cache_control()
+    return response
+
+
+@app.get("/dungeon-editor/map-assets/<asset_id>/<int:variant>.svg")
+def map_editor_asset_variant(asset_id: str, variant: int) -> Response:
+    if not 0 <= variant < len(EDITOR_ASSETS.get(asset_id, {}).get("variants", [])):
+        abort(404)
+    filename = f"{asset_id.removeprefix('map-')}-{variant}.svg"
+    response = send_from_directory(EDITOR_ASSET_DIR, filename, max_age=0)
     response.headers["Cache-Control"] = _editor_asset_cache_control()
     return response
 

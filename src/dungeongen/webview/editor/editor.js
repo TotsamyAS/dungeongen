@@ -1248,8 +1248,23 @@ function writeAppearance(value, { preservePaletteSelection = false } = {}) {
 	renderNativeAssetTools(appearance);
 }
 
-function mapAssetUrl(type) {
-	return `/dungeon-editor/map-assets/${encodeURIComponent(type)}.png${editorAssetQuery}`;
+function mapAssetUrl(type, variant = 0) {
+	const base = `/dungeon-editor/map-assets/${encodeURIComponent(type)}`;
+	const variants = mapEditorAssets[type]?.variants?.length;
+	return variants
+		? `${base}/${variant % variants}.svg${editorAssetQuery}`
+		: `${base}.png${editorAssetQuery}`;
+}
+
+function mapAssetVariant(type, id) {
+	const variants = mapEditorAssets[type]?.variants?.length;
+	return variants ? fnv1a32(String(id)) % variants : undefined;
+}
+
+function mapAssetDimensions(type, variant = 0) {
+	const asset = mapEditorAssets[type];
+	const variants = asset?.variants;
+	return variants?.length ? variants[variant % variants.length] : asset;
 }
 
 function addAssetPreview(button) {
@@ -2008,7 +2023,7 @@ function appendLightweightObject(parent, object, extraClass = '') {
 		'data-object-id': object.id ?? ''
 	});
 
-	const mapAsset = mapEditorAssets[object.type];
+	const mapAsset = mapAssetDimensions(object.type, object.variant);
 	if (mapAsset) {
 		const [localWidth, localHeight] = rotation % 2
 			? [bounds.height, bounds.width] : [bounds.width, bounds.height];
@@ -2016,7 +2031,7 @@ function appendLightweightObject(parent, object, extraClass = '') {
 		const width = mapAsset.width * cellSize * scale;
 		const height = mapAsset.height * cellSize * scale;
 		group.append(svgElement('image', {
-			href: mapAssetUrl(object.type), x: cx - width / 2, y: cy - height / 2, width, height
+			href: mapAssetUrl(object.type, object.variant), x: cx - width / 2, y: cy - height / 2, width, height
 		}));
 	} else if (object.type.startsWith('column_')) {
 		const shadowAttrs =
@@ -2883,8 +2898,8 @@ function gestureCells(gesture, current, shiftKey = false) {
 	return [...gesture.cells].map(keyCell);
 }
 
-function objectFootprint(tool, cell, rotation = objectRotation) {
-	const asset = mapEditorAssets[tool];
+function objectFootprint(tool, cell, rotation = objectRotation, variant = 0) {
+	const asset = mapAssetDimensions(tool, variant);
 	let [width, height] = asset ? [Math.ceil(asset.width), Math.ceil(asset.height)]
 		: tool === 'dais' ? [3, 2] : tool === 'coffin' ? [1, 2] : [1, 1];
 	if (rotation % 2) [width, height] = [height, width];
@@ -2994,7 +3009,7 @@ function eraseTarget(cell, index = placementIndex()) {
 	return null;
 }
 
-function placementPreview(tool, cell) {
+function placementPreview(tool, cell, objectId) {
 	if (!cell) return { cells: [], valid: false, target: null, rotation: objectRotation };
 	const index = placementIndex();
 	if (tool === 'eraser') {
@@ -3006,7 +3021,10 @@ function placementPreview(tool, cell) {
 			rotation: objectRotation
 		};
 	}
-	const cells = objectFootprint(tool, cell);
+	const variant = mapEditorAssets[tool]?.variants?.length
+		? mapAssetVariant(tool, objectId ?? currentPlacementObjectId())
+		: undefined;
+	const cells = objectFootprint(tool, cell, objectRotation, variant);
 	let valid = cells.every((value) => index.floor.has(cellKey(value)));
 	if (valid && propTools.has(tool)) {
 		const count = currentProject.structure.objects?.length ?? 0;
@@ -3033,7 +3051,7 @@ function placementPreview(tool, cell) {
 			valid = !index.floor.has(cellKey([cell[0] + facing[0], cell[1] + facing[1]]));
 		}
 	}
-	return { cells, valid, target: null, rotation: objectRotation };
+	return { cells, valid, target: null, rotation: objectRotation, variant };
 }
 
 function localId(prefix) {
@@ -3281,7 +3299,7 @@ function applyLocalDecorationOperation(project, operation) {
 	let nextLayout = layout;
 
 	if (operation.type === 'placeObject') {
-		const cells = objectFootprint(operation.objectType, operation.cell, operation.rotation);
+		const cells = objectFootprint(operation.objectType, operation.cell, operation.rotation, operation.variant);
 		if (propTools.has(operation.objectType)) {
 			const centered = [
 				'fountain',
@@ -3306,6 +3324,7 @@ function applyLocalDecorationOperation(project, operation) {
 					? operation.shape
 					: rockShapePoints(descriptor).map((point) => point.map((value) => value / cellSize));
 			}
+			if (operation.variant !== undefined) descriptor.variant = operation.variant;
 			nextStructure = { ...structure, objects: [...(structure.objects ?? []), descriptor] };
 		} else {
 			const definition = layoutObjectDefinitions[operation.objectType];
@@ -3662,8 +3681,9 @@ function renderEditPreview(cells = [], tool = activeTool, validity = null) {
 			const object = {
 				id: currentPlacementObjectId(),
 				type: tool,
-				cells: objectFootprint(tool, hoveredCell, placement.rotation),
-				rotation: placement.rotation
+				cells: placement.cells,
+				rotation: placement.rotation,
+				variant: placement.variant
 			};
 			if (tool.startsWith('rock_')) {
 				object.size = defaultRockSize(tool);
@@ -3964,6 +3984,8 @@ async function commitStructure(operation) {
 		operation.type === 'placeObject' && maxDungeonObjects !== null && propTools.has(operation.objectType);
 	if (operation.type === 'placeObject' && !operation.objectId)
 		operation.objectId = currentPlacementObjectId();
+	if (operation.type === 'placeObject')
+		operation.variant ??= mapAssetVariant(operation.objectType, operation.objectId);
 	const requestId = newEditRequestId();
 	const totalStartedAt = performance.now();
 	const timing = (stage, elapsedMs) => {
@@ -4819,7 +4841,8 @@ elements.canvas.addEventListener('pointerup', (event) => {
 			if (valid) void commitStructure({ type: 'eraseObject', ...target });
 			else localStatus = 'invalidPlacement';
 		} else {
-			const placement = placementPreview(gesture.tool, current);
+			const objectId = gesture.objectId || currentPlacementObjectId();
+			const placement = placementPreview(gesture.tool, current, objectId);
 			renderEditPreview([], gesture.tool);
 			if (placement.valid) {
 				const operation = {
@@ -4827,7 +4850,8 @@ elements.canvas.addEventListener('pointerup', (event) => {
 					objectType: gesture.tool,
 					cell: current,
 					rotation: placement.rotation,
-					objectId: gesture.objectId || currentPlacementObjectId()
+					objectId,
+					variant: placement.variant
 				};
 				if (gesture.tool.startsWith('rock_')) {
 					operation.size = defaultRockSize(gesture.tool);

@@ -138,6 +138,9 @@ class Matrix:
         self.values = [float(value) for value in values]
         return self
 
+    def setAll(self, *values: float) -> "Matrix":
+        return self._set(values)
+
     def setScale(self, sx: float, sy: float) -> "Matrix":
         return self._set([sx, 0, 0, 0, sy, 0, 0, 0, 1])
 
@@ -314,7 +317,11 @@ class Paint:
     kFill_Style = _CK.PaintStyle.Fill
     kStroke_Style = _CK.PaintStyle.Stroke
     kRound_Join = _CK.StrokeJoin.Round
+    kMiter_Join = _CK.StrokeJoin.Miter
+    kBevel_Join = _CK.StrokeJoin.Bevel
     kRound_Cap = _CK.StrokeCap.Round
+    kButt_Cap = _CK.StrokeCap.Butt
+    kSquare_Cap = _CK.StrokeCap.Square
 
     def __init__(
         self,
@@ -324,6 +331,7 @@ class Paint:
         Color: Any = None,
         Color4f: Any = None,
         StrokeWidth: float | None = None,
+        StrokeMiter: float | None = None,
         StrokeJoin: Any = None,
         StrokeCap: Any = None,
         **_: Any,
@@ -337,6 +345,8 @@ class Paint:
             self._paint.setColor(_ck_color(Color))
         if StrokeWidth is not None:
             self._paint.setStrokeWidth(float(StrokeWidth))
+        if StrokeMiter is not None:
+            self._paint.setStrokeMiter(float(StrokeMiter))
         if StrokeJoin is not None:
             self._paint.setStrokeJoin(StrokeJoin)
         if StrokeCap is not None:

@@ -7,7 +7,7 @@ import uuid
 from collections import deque
 from typing import Any, Iterable
 
-from dungeongen.map_assets import EDITOR_ASSETS, editor_asset_size
+from dungeongen.map_assets import EDITOR_ASSETS, EDITOR_ASSET_MAX_VARIANTS, editor_asset_size
 
 from .project_types import ProjectValidationError
 
@@ -327,6 +327,11 @@ def normalize_structure(value: Any, layout: Any) -> dict[str, Any] | None:
             descriptor["size"] = round(float(size), 4)
         if shape is not None:
             descriptor["shape"] = shape
+        if "variant" in raw:
+            variant = raw["variant"]
+            if raw["type"] not in EDITOR_ASSETS or type(variant) is not int or not 0 <= variant < EDITOR_ASSET_MAX_VARIANTS:
+                raise ProjectValidationError("invalidProject")
+            descriptor["variant"] = variant
         objects.append(descriptor)
     raw_water_cells = value.get("waterCells", [])
     if not isinstance(raw_water_cells, list):
@@ -534,9 +539,9 @@ def _reclassify(structure: dict[str, Any]) -> None:
     structure["nextRoomNumber"] = _next_free_number({room["number"] for room in structure["rooms"] if room["number"] > 0})
 
 
-def _object_footprint(object_type: str, cell: Cell, rotation: int) -> set[Cell]:
+def _object_footprint(object_type: str, cell: Cell, rotation: int, variant: int = 0) -> set[Cell]:
     if object_type in EDITOR_ASSETS:
-        width, height = editor_asset_size(object_type, rotation)
+        width, height = editor_asset_size(object_type, rotation, variant)
     else:
         width, height = {"dais": (3, 2), "coffin": (1, 2)}.get(object_type, (1, 1))
         if rotation % 2:
@@ -566,8 +571,13 @@ def _place_dungeon_object(
     rotation = operation.get("rotation", 0)
     if isinstance(rotation, bool) or not isinstance(rotation, int) or rotation not in range(4):
         raise ProjectValidationError("invalidEdit")
+    object_id = uuid.uuid4().hex[:12]
+    variants = EDITOR_ASSETS.get(object_type, {}).get("variants", [])
+    variant = operation.get("variant", int(object_id, 16) % len(variants)) if variants else 0
+    if type(variant) is not int or not 0 <= variant < EDITOR_ASSET_MAX_VARIANTS:
+        raise ProjectValidationError("invalidEdit")
     floor = {(value[0], value[1]) for value in structure["floorCells"]}
-    footprint = _object_footprint(object_type, cell, rotation)
+    footprint = _object_footprint(object_type, cell, rotation, variant)
     if not footprint <= floor:
         raise ProjectValidationError("invalidPlacement")
     if object_type in PROP_OBJECT_TYPES:
@@ -579,7 +589,7 @@ def _place_dungeon_object(
             "fountain", "column_round", "column_square", "rock_small", "rock_medium", "rock_large"
         )
         descriptor = {
-            "id": uuid.uuid4().hex[:12],
+            "id": object_id,
             "type": object_type,
             "x": cell[0] + 0.5 if centered else cell[0],
             "y": cell[1] + 0.5 if centered else cell[1],
@@ -587,6 +597,8 @@ def _place_dungeon_object(
             "source": "manual",
             "cells": _cell_list(footprint),
         }
+        if variants:
+            descriptor["variant"] = variant
         structure["objects"].append(descriptor)
         return footprint
 
@@ -617,7 +629,7 @@ def _place_dungeon_object(
     elif collection == "exits" and (cell[0] + facing[0], cell[1] + facing[1]) in floor:
         raise ProjectValidationError("invalidPlacement")
     item = {
-        "id": uuid.uuid4().hex[:12], "x": cell[0], "y": cell[1], "direction": direction,
+        "id": object_id, "x": cell[0], "y": cell[1], "direction": direction,
         "type": variant, "manual": True,
     }
     if collection == "doors":
